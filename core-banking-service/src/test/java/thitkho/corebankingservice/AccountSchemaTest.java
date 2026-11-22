@@ -76,8 +76,8 @@ class AccountSchemaTest {
     @Test
     void systemAccountWithOwnerIsRejectedByDatabase() {
         assertConstraint(() -> jdbcTemplate.update("""
-                insert into accounts (account_number, customer_id, account_type, currency)
-                values ('INVALID-SYSTEM', ?, 'SYSTEM', 'VND')
+                insert into accounts (account_number, customer_id, account_type, accounting_class, currency)
+                values ('INVALID-SYSTEM', ?, 'SYSTEM', 'ASSET', 'VND')
                 """, customerId), "ck_owner");
     }
 
@@ -93,8 +93,8 @@ class AccountSchemaTest {
     @Test
     void systemAccount_canHoldNegativeBalance() {
         jdbcTemplate.update("""
-                insert into accounts (account_number, account_type, currency, balance)
-                values ('SYSTEM-NEGATIVE', 'SYSTEM', 'VND', -100)
+                insert into accounts (account_number, account_type, accounting_class, currency, balance)
+                values ('SYSTEM-NEGATIVE', 'SYSTEM', 'ASSET', 'VND', -100)
                 """);
 
         assertThat(jdbcTemplate.queryForObject("select balance from accounts where account_number = 'SYSTEM-NEGATIVE'",
