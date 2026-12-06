@@ -13,7 +13,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +23,6 @@ import thitkho.corebankingservice.common.exception.BusinessException;
 import thitkho.corebankingservice.common.exception.ErrorCode;
 import thitkho.corebankingservice.config.JpaAuditingConfiguration;
 import thitkho.corebankingservice.domain.ledger.EntrySide;
-import thitkho.corebankingservice.repository.LedgerRepository;
 import thitkho.corebankingservice.service.LedgerService;
 import thitkho.corebankingservice.support.LedgerPostingTestConfiguration;
 import thitkho.corebankingservice.support.LedgerTestFixture;
@@ -35,16 +33,12 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.reset;
 
 @DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.jpa.open-in-view=false"})
 @ActiveProfiles("test")
@@ -57,7 +51,6 @@ class LedgerPostingPersistenceTest {
     @Autowired private PlatformTransactionManager platformTransactionManager;
     @Autowired private DataSource dataSource;
     @Autowired private Clock clock;
-    @MockitoSpyBean private LedgerRepository ledgerRepository;
     private JdbcTemplate jdbcTemplate;
     private String actor;
     private UUID source;
@@ -249,23 +242,20 @@ class LedgerPostingPersistenceTest {
     }
 
     @Test
-    void failureAfterFirstEntry_rollsBackJournalBalancesVersionsAndReceipt() {
+    void databaseFailureOnSecondEntry_rollsBackJournalBalancesVersionsAndReceipt() {
         ledgerTestFixture.fund(source, "VND", "100000");
         long version = ledgerTestFixture.version(source);
         long journals = ledgerTestFixture.journalCount(actor);
-        doAnswer(invocation -> {
-            if (invocation.<Integer>getArgument(1) == 2) {
-                assertThat(ledgerTestFixture.entryCount(invocation.getArgument(0))).isEqualTo(1);
-                throw new IllegalStateException("Injected second-entry failure");
-            }
-            return invocation.callRealMethod();
-        }).when(ledgerRepository).insertEntry(any(), anyInt(), anyString(), any(), any());
-
+        UUID secondAccount = Collections.max(List.of(source, destination), Comparator.comparing(UUID::toString));
+        jdbcTemplate.execute("""
+                alter table ledger_entries add constraint reject_test_second_entry
+                check (line_number <> 2 or account_id <> '%s'::uuid) not valid
+                """.formatted(secondAccount));
         try {
             assertThatThrownBy(() -> ledgerService.post(ledgerTestFixture.transfer("first-entry-failure", source, destination, "100000")))
-                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("second-entry failure");
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("reject_test_second_entry");
         } finally {
-            reset(ledgerRepository);
+            jdbcTemplate.execute("alter table ledger_entries drop constraint reject_test_second_entry");
         }
         assertThat(ledgerTestFixture.journalCount(actor)).isEqualTo(journals);
         assertThat(ledgerTestFixture.balance(source)).isEqualTo(100000L);

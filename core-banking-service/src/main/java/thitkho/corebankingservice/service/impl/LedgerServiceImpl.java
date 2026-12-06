@@ -14,6 +14,7 @@ import thitkho.corebankingservice.config.LedgerProperties;
 import thitkho.corebankingservice.domain.ledger.LedgerAccount;
 import thitkho.corebankingservice.domain.ledger.LedgerLine;
 import thitkho.corebankingservice.domain.ledger.LedgerPosting;
+import thitkho.corebankingservice.domain.ledger.PostedJournal;
 import thitkho.corebankingservice.domain.ledger.PostingReceipt;
 import thitkho.corebankingservice.mapper.LedgerMapper;
 import thitkho.corebankingservice.repository.LedgerRepository;
@@ -25,6 +26,7 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -63,9 +65,9 @@ public class LedgerServiceImpl implements LedgerService {
         LedgerPosting ledgerPosting = prepare(request);
         String fingerprint = LedgerFingerprint.of(ledgerPosting);
         return Objects.requireNonNull(transactionTemplate.execute(status -> {
-            ledgerRepository.setLockTimeout(ledgerProperties.lockTimeout());
-            ledgerRepository.lockPostingKey(LedgerFingerprint.lockKey(actorId, request.idempotencyKey()));
-            Optional<PostingReceipt> receipt = ledgerRepository.findReceipt(actorId, request.idempotencyKey());
+            Optional<PostingReceipt> receipt = ledgerRepository.lockPostingKeyAndFindReceipt(actorId,
+                    request.idempotencyKey(), LedgerFingerprint.lockKey(actorId, request.idempotencyKey()),
+                    ledgerProperties.lockTimeout());
             if (receipt.isPresent()) {
                 if (!receipt.orElseThrow().fingerprint().equals(fingerprint)) {
                     throw new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT);
@@ -94,16 +96,18 @@ public class LedgerServiceImpl implements LedgerService {
         int minorUnit = ledgerRepository.findCurrencyScale(ledgerPosting.currency())
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_CURRENCY));
         validatePrecision(ledgerPosting, minorUnit);
+        List<UUID> accountIds = ledgerPosting.lines().stream().map(LedgerLine::accountId).distinct().toList();
         Map<UUID, LedgerAccount> accounts = new LinkedHashMap<>();
-        // Lines are sorted by canonical UUID text. Lock each distinct account in that same global order.
-        for (LedgerLine ledgerLine : ledgerPosting.lines()) {
-            if (!accounts.containsKey(ledgerLine.accountId())) {
-                LedgerAccount ledgerAccount = ledgerRepository.lockAccount(ledgerLine.accountId())
-                        .orElseThrow(() -> new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND));
-                if (!ledgerAccount.currency().equals(ledgerPosting.currency())) {
-                    throw new BusinessException(ErrorCode.LEDGER_CURRENCY_MISMATCH);
-                }
-                accounts.put(ledgerAccount.id(), ledgerAccount);
+        for (LedgerAccount account : ledgerRepository.lockAccounts(accountIds)) {
+            accounts.put(account.id(), account);
+        }
+        for (UUID accountId : accountIds) {
+            LedgerAccount account = accounts.get(accountId);
+            if (account == null) {
+                throw new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND);
+            }
+            if (!account.currency().equals(ledgerPosting.currency())) {
+                throw new BusinessException(ErrorCode.LEDGER_CURRENCY_MISMATCH);
             }
         }
         Map<UUID, BigDecimal> deltas = new LinkedHashMap<>();
@@ -112,19 +116,15 @@ public class LedgerServiceImpl implements LedgerService {
             deltas.merge(ledgerAccount.id(), ledgerAccount.accountingClass().delta(ledgerLine.side(), ledgerLine.amount()),
                     BigDecimal::add);
         }
-        Map<UUID, Long> balances = new LinkedHashMap<>();
-        accounts.forEach((id, account) -> balances.put(id, account.balanceAfter(deltas.get(id), minorUnit)));
+        Map<LedgerAccount, Long> balances = new LinkedHashMap<>();
+        accounts.forEach((id, account) -> balances.put(account, account.balanceAfter(deltas.get(id), minorUnit)));
 
         UUID journalId = UUID.randomUUID();
         Instant createdAt = clock.instant();
-        ledgerRepository.insertJournal(journalId, ledgerPosting, actorId, createdAt);
-        accounts.forEach((id, account) -> ledgerRepository.updateBalance(account, balances.get(id), createdAt));
-        int lineNumber = 1;
-        for (LedgerLine ledgerLine : ledgerPosting.lines()) {
-            ledgerRepository.insertEntry(journalId, lineNumber++, ledgerPosting.currency(), ledgerLine, createdAt);
-        }
-        ledgerRepository.insertReceipt(journalId, actorId, key, fingerprint, createdAt);
-        return ledgerMapper.toResponse(ledgerRepository.getJournal(journalId));
+        Instant persistedCreatedAt = ledgerRepository.persistPosting(journalId, ledgerPosting, actorId, key,
+                fingerprint, createdAt, balances);
+        return ledgerMapper.toResponse(new PostedJournal(journalId, ledgerPosting.currency(), ledgerPosting.reason(),
+                persistedCreatedAt, ledgerPosting.lines()));
     }
 
     private void validatePrecision(LedgerPosting ledgerPosting, int minorUnit) {

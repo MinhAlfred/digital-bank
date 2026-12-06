@@ -78,7 +78,7 @@ Do not mix servlet security/error-handler templates into WebFlux. Virtual thread
 | Java, Lombok, nullness, money/time | [02 Java style](references/02-java-style.md) |
 | MVC/WebFlux APIs, DTOs, errors, clients | [03 REST API](references/03-rest-api.md) |
 | Services, transactions, events, remote orchestration | [04 Service layer](references/04-service-layer.md) |
-| JPA, SQL, migrations, fetching | [05 Persistence](references/05-persistence-jpa.md) |
+| JPA, SQL, migrations, fetching, database round trips | [05 Persistence](references/05-persistence-jpa.md) |
 | Error handlers, security errors, logging/context | [06 Exceptions and logging](references/06-exceptions-and-logging.md) |
 | Configuration, servlet/reactive security, secrets | [07 Configuration and security](references/07-config-and-security.md) |
 | Unit, slices, integration, contracts and architecture tests | [08 Testing](references/08-testing.md) |

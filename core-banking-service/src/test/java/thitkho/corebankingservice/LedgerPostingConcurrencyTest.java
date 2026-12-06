@@ -24,6 +24,8 @@ import thitkho.corebankingservice.support.LedgerPostingTestConfiguration;
 import thitkho.corebankingservice.support.LedgerTestFixture;
 import thitkho.corebankingservice.support.PostgresTestConfiguration;
 
+import java.sql.SQLException;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -126,7 +128,7 @@ class LedgerPostingConcurrencyTest {
         TransactionTemplate transactionTemplate = new TransactionTemplate(platformTransactionManager);
         try (var executorService = Executors.newSingleThreadExecutor()) {
             transactionTemplate.executeWithoutResult(status -> {
-                ledgerRepository.lockAccount(source).orElseThrow();
+                assertThat(ledgerRepository.lockAccounts(List.of(source))).hasSize(1);
                 Future<LedgerPostingResponse> future = executorService.submit(() -> {
                     ledgerTestFixture.authenticate(actor);
                     try {
@@ -145,6 +147,26 @@ class LedgerPostingConcurrencyTest {
         ledgerService.post(request);
         assertThat(ledgerTestFixture.balance(source)).isZero();
         ledgerTestFixture.assertReconciled(source, destination);
+    }
+
+    @Test
+    void lockedPostingKey_usesTimeoutSetWithinTheReceiptLookup() {
+        String key = "advisory-timeout";
+        long lockKey = UUID.randomUUID().getLeastSignificantBits();
+        Duration timeout = Duration.ofMillis(200);
+        TransactionTemplate transactionTemplate = new TransactionTemplate(platformTransactionManager);
+        try (var executorService = Executors.newSingleThreadExecutor()) {
+            transactionTemplate.executeWithoutResult(status -> {
+                assertThat(ledgerRepository.lockPostingKeyAndFindReceipt(actor, key, lockKey, timeout)).isEmpty();
+
+                var waiting = executorService.submit(() -> transactionTemplate.execute(waitingStatus ->
+                        ledgerRepository.lockPostingKeyAndFindReceipt(actor, key, lockKey, timeout)));
+                assertThatThrownBy(() -> waiting.get(10, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .rootCause().isInstanceOfSatisfying(SQLException.class,
+                                exception -> assertThat(exception.getSQLState()).isEqualTo("55P03"));
+            });
+        }
     }
 
     @Test

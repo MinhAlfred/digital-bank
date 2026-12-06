@@ -8,6 +8,7 @@
 - Repositories and queries
 - Pagination and projections
 - Batch and bulk operations
+- Database round trips on write paths
 - Flyway/Liquibase migrations
 - SQL and schema naming
 - Testing persistence
@@ -119,6 +120,12 @@ Never include mutable or lazy fields in `equals/hashCode`.
 - Batch inserts/updates rely on `hibernate.jdbc.batch_size` and `SEQUENCE` ids. Flush and clear the persistence context every batch for large imports.
 - For large mass updates/deletes use set-based `@Modifying` queries or SQL, not entity-by-entity loops.
 - Streaming large reads: `Stream<T>` repository methods inside a `@Transactional(readOnly = true)` method, closed with try-with-resources; or keyset pagination.
+
+## Database round trips on write paths
+
+- Count application-issued database calls per successful write and idempotent replay. A transaction shares a connection and still waits for each sequential JDBC call. Measure request latency, lock waits and commit time separately because database trigger and constraint work can continue through commit.
+- Group rows with set-based SQL and use `RETURNING` for generated or normalized values the response needs. When sequential dependent writes add round trips on a PostgreSQL hot path, consider a narrow, Flyway-managed function that runs them in order inside the caller's transaction. Keep authorization and business calculations in the service. Preserve row-lock order, version checks, database constraints and rollback behavior.
+- In Core's ledger, the timeout, transaction-scoped advisory lock and receipt lookup share one JDBC call. Keep the lock and receipt read as separate statements inside the `VOLATILE` function so `READ COMMITTED` takes a fresh snapshot after a lock wait. A new posting makes three further calls for currency scale, account locking and grouped writes. A matching replay makes one further call to load the journal. Verify concurrent replay, failed writes and lock timeouts against PostgreSQL when changing these boundaries.
 
 ## Flyway/Liquibase migrations
 

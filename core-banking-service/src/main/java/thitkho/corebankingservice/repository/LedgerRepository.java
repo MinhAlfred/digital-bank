@@ -1,9 +1,9 @@
 package thitkho.corebankingservice.repository;
 
-import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
-import thitkho.corebankingservice.common.constant.LedgerConstants;
 import thitkho.corebankingservice.domain.ledger.AccountingClass;
 import thitkho.corebankingservice.domain.ledger.EntrySide;
 import thitkho.corebankingservice.domain.ledger.LedgerAccount;
@@ -15,10 +15,14 @@ import thitkho.corebankingservice.model.enums.AccountStatus;
 import thitkho.corebankingservice.model.enums.AccountType;
 
 import javax.sql.DataSource;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,22 +35,13 @@ public class LedgerRepository {
         this.jdbcTemplate = new JdbcTemplate(dataSource);
     }
 
-    public void setLockTimeout(Duration lockTimeout) {
-        jdbcTemplate.queryForObject("select set_config('lock_timeout', ?, true)", String.class,
-                lockTimeout.toMillis() + "ms");
-    }
-
-    public void lockPostingKey(long key) {
-        // Transaction-scoped advisory lock coordinates retries across application instances.
-        jdbcTemplate.queryForList("select pg_advisory_xact_lock(?)", key);
-    }
-
-    public Optional<PostingReceipt> findReceipt(String actorId, String key) {
+    public Optional<PostingReceipt> lockPostingKeyAndFindReceipt(String actorId, String key, long lockKey,
+                                                                Duration lockTimeout) {
         return jdbcTemplate.query("""
-                select transaction_id, request_fingerprint from idempotency_records
-                where caller_id = ? and operation = ? and idempotency_key = ?
+                select transaction_id, request_fingerprint from ledger_lock_and_find_posting_receipt(?, ?, ?, ?)
                 """, (row, index) -> new PostingReceipt(row.getObject("transaction_id", UUID.class),
-                row.getString("request_fingerprint")), actorId, LedgerConstants.POSTING_OPERATION, key).stream().findFirst();
+                row.getString("request_fingerprint")), actorId, key, lockKey,
+                lockTimeout.toMillis() + "ms").stream().findFirst();
     }
 
     public Optional<Integer> findCurrencyScale(String currency) {
@@ -54,57 +49,64 @@ public class LedgerRepository {
                 (row, index) -> row.getInt("minor_unit"), currency).stream().findFirst();
     }
 
-    public Optional<LedgerAccount> lockAccount(UUID accountId) {
+    public List<LedgerAccount> lockAccounts(List<UUID> accountIds) {
+        // PostgreSQL UUID order matches canonical UUID text order used by LedgerPosting.
         return jdbcTemplate.query("""
                 select id, account_type, status, currency, accounting_class, balance, version
-                from accounts where id = ? for update
+                from accounts where id = any (?) order by id for update
                 """, (row, index) -> new LedgerAccount(row.getObject("id", UUID.class),
                 AccountType.valueOf(row.getString("account_type")), AccountStatus.valueOf(row.getString("status")),
                 row.getString("currency"), AccountingClass.valueOf(row.getString("accounting_class")),
-                row.getLong("balance"), row.getLong("version")), accountId).stream().findFirst();
+                row.getLong("balance"), row.getLong("version")), new SqlArrayValue("uuid", accountIds.toArray()));
     }
 
-    public void insertJournal(UUID id, LedgerPosting ledgerPosting, String actorId, Instant createdAt) {
-        jdbcTemplate.update("""
-                insert into transactions(id, transaction_type, currency, actor_id, reason, created_at)
-                values (?, ?, ?, ?, ?, ?)
-                """, id, LedgerConstants.POSTING_OPERATION, ledgerPosting.currency(), actorId,
-                ledgerPosting.reason(), Timestamp.from(createdAt));
-    }
-
-    public void updateBalance(LedgerAccount ledgerAccount, long balance, Instant updatedAt) {
-        int updated = jdbcTemplate.update("""
-                update accounts set balance = ?, version = version + 1, updated_at = ?
-                where id = ? and version = ?
-                """, balance, Timestamp.from(updatedAt), ledgerAccount.id(), ledgerAccount.version());
-        if (updated != 1) {
-            throw new OptimisticLockingFailureException("Account changed while posting ledger");
+    public Instant persistPosting(UUID journalId, LedgerPosting ledgerPosting, String actorId, String key,
+                                  String fingerprint, Instant createdAt, Map<LedgerAccount, Long> balances) {
+        Object[] accountIds = new Object[balances.size()];
+        Object[] versions = new Object[balances.size()];
+        Object[] updatedBalances = new Object[balances.size()];
+        int index = 0;
+        for (var entry : balances.entrySet()) {
+            accountIds[index] = entry.getKey().id();
+            versions[index] = entry.getKey().version();
+            updatedBalances[index] = entry.getValue();
+            index++;
         }
-    }
-
-    public void insertEntry(UUID journalId, int lineNumber, String currency, LedgerLine ledgerLine, Instant createdAt) {
-        jdbcTemplate.update("""
-                insert into ledger_entries(transaction_id, line_number, account_id, currency, side, amount, created_at)
-                values (?, ?, ?, ?, ?, ?, ?)
-                """, journalId, lineNumber, ledgerLine.accountId(), currency, ledgerLine.side().name(),
-                ledgerLine.amount(), Timestamp.from(createdAt));
-    }
-
-    public void insertReceipt(UUID journalId, String actorId, String key, String fingerprint, Instant createdAt) {
-        jdbcTemplate.update("""
-                insert into idempotency_records(caller_id, operation, idempotency_key, request_fingerprint, transaction_id, created_at)
-                values (?, ?, ?, ?, ?, ?)
-                """, actorId, LedgerConstants.POSTING_OPERATION, key, fingerprint, journalId, Timestamp.from(createdAt));
+        List<LedgerLine> lines = ledgerPosting.lines();
+        return jdbcTemplate.queryForObject("""
+                select ledger_persist_posting(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as created_at
+                """, (row, rowIndex) -> row.getTimestamp("created_at").toInstant(),
+                journalId, ledgerPosting.currency(), actorId, ledgerPosting.reason(), key, fingerprint,
+                Timestamp.from(createdAt), new SqlArrayValue("uuid", accountIds),
+                new SqlArrayValue("int8", versions), new SqlArrayValue("int8", updatedBalances),
+                new SqlArrayValue("uuid", lines.stream().map(LedgerLine::accountId).toArray()),
+                new SqlArrayValue("text", lines.stream().map(line -> line.side().name()).toArray()),
+                new SqlArrayValue("numeric", lines.stream().map(LedgerLine::amount).toArray()));
     }
 
     public PostedJournal getJournal(UUID journalId) {
-        List<LedgerLine> lines = jdbcTemplate.query("""
-                select account_id, side, amount from ledger_entries where transaction_id = ? order by line_number
-                """, (row, index) -> new LedgerLine(row.getObject("account_id", UUID.class),
-                EntrySide.valueOf(row.getString("side")), row.getBigDecimal("amount")), journalId);
-        return jdbcTemplate.queryForObject("""
-                select id, currency, reason, created_at from transactions where id = ?
-                """, (row, index) -> new PostedJournal(row.getObject("id", UUID.class), row.getString("currency"),
-                row.getString("reason"), row.getTimestamp("created_at").toInstant(), lines), journalId);
+        return jdbcTemplate.query("""
+                select journal.id, journal.currency, journal.reason, journal.created_at,
+                       entry.account_id, entry.side, entry.amount
+                from transactions journal
+                join ledger_entries entry on entry.transaction_id = journal.id
+                where journal.id = ? order by entry.line_number
+                """, this::readJournal, journalId);
+    }
+
+    private PostedJournal readJournal(ResultSet rows) throws SQLException {
+        if (!rows.next()) {
+            throw new EmptyResultDataAccessException(1);
+        }
+        UUID id = rows.getObject("id", UUID.class);
+        String currency = rows.getString("currency");
+        String reason = rows.getString("reason");
+        Instant createdAt = rows.getTimestamp("created_at").toInstant();
+        List<LedgerLine> lines = new ArrayList<>();
+        do {
+            lines.add(new LedgerLine(rows.getObject("account_id", UUID.class),
+                    EntrySide.valueOf(rows.getString("side")), rows.getBigDecimal("amount")));
+        } while (rows.next());
+        return new PostedJournal(id, currency, reason, createdAt, lines);
     }
 }
