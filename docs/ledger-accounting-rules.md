@@ -1,6 +1,6 @@
 # Double-entry ledger — Week 3, Step 1
 
-This document defines the accounting contract for the ledger owned by `core-banking-service`. Step 1 established these decisions. [Step 2](ledger-schema.md) adds the schema, opening migration and database safeguards; the application does not yet expose a posting service or transfer API.
+This document defines the accounting contract for the ledger owned by `core-banking-service`. Step 1 established these decisions. [Step 2](ledger-schema.md) adds the schema, opening migration and database safeguards. [Step 3](ledger-schema.md#step-3--internal-posting-service) implements normal posting and cached balance updates through an internal service. Public transfer APIs and the reversal service remain future work.
 
 ## Current implementation and compatibility
 
@@ -146,4 +146,4 @@ Before calling the ledger implemented, demonstrate on PostgreSQL that:
 - Reversal preserves the original history and applies opposite deltas or fails completely.
 - Opening initialization is repeat-safe and every cached balance reconciles to journal history.
 
-The schema tests in [Step 2](ledger-schema.md) establish the database guarantees. Posting-service authorization, available-funds checks, balance updates and concurrent spending remain acceptance checks for the following implementation steps.
+The schema tests in [Step 2](ledger-schema.md) establish the database guarantees. [Step 3](ledger-schema.md#step-3--internal-posting-service) adds posting-service authorization, available-funds checks, atomic balance updates and concurrent spending/retry tests. Reversal orchestration and its balance/authorization checks remain for the reversal-service step.

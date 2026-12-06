@@ -1,0 +1,31 @@
+package thitkho.corebankingservice.support;
+
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import thitkho.corebankingservice.config.LedgerConfiguration;
+import thitkho.corebankingservice.mapper.LedgerMapperImpl;
+import thitkho.corebankingservice.repository.LedgerRepository;
+import thitkho.corebankingservice.security.LedgerPostingAuthorization;
+import thitkho.corebankingservice.service.LedgerService;
+import thitkho.corebankingservice.service.impl.LedgerServiceImpl;
+
+import javax.sql.DataSource;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+@TestConfiguration(proxyBeanMethods = false)
+@Import({LedgerConfiguration.class, LedgerMapperImpl.class, LedgerRepository.class,
+        LedgerPostingAuthorization.class, LedgerServiceImpl.class})
+public class LedgerPostingTestConfiguration {
+    @Bean
+    Clock clock() {
+        return Clock.fixed(Instant.parse("2026-11-22T00:00:00Z"), ZoneOffset.UTC);
+    }
+
+    @Bean
+    LedgerTestFixture ledgerTestFixture(DataSource dataSource, LedgerService ledgerService) {
+        return new LedgerTestFixture(dataSource, ledgerService);
+    }
+}

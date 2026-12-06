@@ -15,6 +15,13 @@ public enum ErrorCode {
     VALIDATION_ERROR("VE01", HttpStatus.BAD_REQUEST, "Validation failed"),
     MALFORMED_REQUEST("MR01", HttpStatus.BAD_REQUEST, "Malformed request"),
     DATA_CONFLICT("DC01", HttpStatus.CONFLICT, "The request conflicts with existing data"),
+    INVALID_LEDGER_POSTING("ILP01", HttpStatus.BAD_REQUEST, "Invalid ledger posting"),
+    UNBALANCED_LEDGER_POSTING("ULP01", HttpStatus.BAD_REQUEST, "Ledger debits and credits must balance"),
+    LEDGER_CURRENCY_MISMATCH("LCM01", HttpStatus.CONFLICT, "Ledger account currency does not match"),
+    LEDGER_ACCOUNT_NOT_ACTIVE("LANA01", HttpStatus.CONFLICT, "Ledger account is not active"),
+    INSUFFICIENT_FUNDS("IF01", HttpStatus.CONFLICT, "Insufficient funds"),
+    LEDGER_BALANCE_OVERFLOW("LBO01", HttpStatus.CONFLICT, "Ledger balance is outside the supported range"),
+    IDEMPOTENCY_CONFLICT("IC01", HttpStatus.CONFLICT, "Idempotency key was used for a different request"),
     INTERNAL_ERROR("IE01", HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
     private final String code;

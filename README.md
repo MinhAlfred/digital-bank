@@ -10,6 +10,6 @@ want to learn something related to domain banking
 - [Account APIs — Step 5](docs/account-api.md)
 - [Account rules — Step 6](docs/account-rules.md)
 - [Double-entry ledger — Week 3, accounting rules](docs/ledger-accounting-rules.md)
-- [Double-entry ledger — Week 3, schema and opening migration](docs/ledger-schema.md)
+- [Double-entry ledger — Week 3, schema, opening migration and posting service](docs/ledger-schema.md)
 - [Gateway routing and JWT alignment — Step 7](docs/gateway-security.md)
 - [Swagger / OpenAPI — local setup and JWT authorization](docs/swagger.md)
