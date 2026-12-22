@@ -21,8 +21,8 @@ class LedgerAccountingTest {
 
     @Test
     void largeDelta_usesExactArithmeticUntilTheFinalBalanceConversion() {
-        LedgerAccount ledgerAccount = new LedgerAccount(UUID.randomUUID(), AccountType.SYSTEM, AccountStatus.ACTIVE,
-                "VND", AccountingClass.ASSET, Long.MIN_VALUE, 0);
+        LedgerAccount ledgerAccount = new LedgerAccount(UUID.randomUUID(), null, AccountType.SYSTEM,
+                AccountStatus.ACTIVE, "VND", AccountingClass.ASSET, Long.MIN_VALUE, 0);
 
         assertThat(ledgerAccount.balanceAfter(new BigDecimal("9223372036854775808"), 0)).isZero();
     }

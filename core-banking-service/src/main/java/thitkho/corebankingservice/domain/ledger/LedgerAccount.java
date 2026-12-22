@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /** Locked persistence snapshot; balances are calculated without intermediate long overflow. */
-public record LedgerAccount(UUID id, AccountType accountType, AccountStatus status, String currency,
+public record LedgerAccount(UUID id, UUID customerId, AccountType accountType, AccountStatus status, String currency,
                             AccountingClass accountingClass, long balance, long version) {
     public long balanceAfter(BigDecimal deltaMajor, int minorUnit) {
         if (status != AccountStatus.ACTIVE) {

@@ -8,6 +8,7 @@ import thitkho.corebankingservice.mapper.LedgerMapperImpl;
 import thitkho.corebankingservice.repository.LedgerRepository;
 import thitkho.corebankingservice.security.LedgerPostingAuthorization;
 import thitkho.corebankingservice.service.LedgerService;
+import thitkho.corebankingservice.service.impl.LedgerPostingEngine;
 import thitkho.corebankingservice.service.impl.LedgerServiceImpl;
 
 import javax.sql.DataSource;
@@ -17,7 +18,7 @@ import java.time.ZoneOffset;
 
 @TestConfiguration(proxyBeanMethods = false)
 @Import({LedgerConfiguration.class, LedgerMapperImpl.class, LedgerRepository.class,
-        LedgerPostingAuthorization.class, LedgerServiceImpl.class})
+        LedgerPostingAuthorization.class, LedgerPostingEngine.class, LedgerServiceImpl.class})
 public class LedgerPostingTestConfiguration {
     @Bean
     Clock clock() {

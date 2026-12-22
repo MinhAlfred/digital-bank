@@ -22,6 +22,7 @@ import thitkho.corebankingservice.config.OpenApiConfiguration;
 import thitkho.corebankingservice.config.SecurityConfig;
 import thitkho.corebankingservice.security.handler.SecurityProblemHandler;
 import thitkho.corebankingservice.service.AccountService;
+import thitkho.corebankingservice.service.TransferService;
 
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,9 @@ class OpenApiDocumentationTest {
         @MockitoBean
         private AccountService accountService;
 
+        @MockitoBean
+        private TransferService transferService;
+
         @Test
         void specification_documentsImplementedEndpoints() throws Exception {
             var response = mockMvc.perform(get("/v3/api-docs")).andReturn().getResponse();
@@ -51,12 +55,17 @@ class OpenApiDocumentationTest {
             assertThat((String) JsonPath.read(body, "$.info.title")).isEqualTo("Core Banking API");
 
             Map<String, Object> paths = JsonPath.read(body, "$.paths");
-            assertThat(paths).containsOnlyKeys("/api/accounts", "/api/accounts/{accountId}", "/api/accounts/{accountId}/balance");
+            assertThat(paths).containsOnlyKeys("/api/accounts", "/api/accounts/{accountId}",
+                    "/api/accounts/{accountId}/balance", "/api/transfers");
             assertThat((String) JsonPath.read(body, "$.components.securitySchemes.bearerAuth.scheme"))
                     .isEqualTo("bearer");
             assertThat((List<?>) JsonPath.read(body, "$.security[0].bearerAuth")).isEmpty();
-            Map<String, Object> responses = JsonPath.read(body, "$.paths['/api/accounts'].post.responses");
-            assertThat(responses).containsKey("201").doesNotContainKey("200");
+            Map<String, Object> accountResponses = JsonPath.read(body, "$.paths['/api/accounts'].post.responses");
+            assertThat(accountResponses).containsKey("201").doesNotContainKey("200");
+            Map<String, Object> transferResponses = JsonPath.read(body, "$.paths['/api/transfers'].post.responses");
+            assertThat(transferResponses).containsKey("201").doesNotContainKey("200");
+            assertThat((List<?>) JsonPath.read(body, "$.paths['/api/transfers'].post.parameters[?(@.name == 'Idempotency-Key')]"))
+                    .hasSize(1);
             assertThat((List<?>) JsonPath.read(body, "$..parameters[?(@.name == 'jwt')]")).isEmpty();
         }
 
@@ -87,6 +96,9 @@ class OpenApiDocumentationTest {
         @MockitoBean
         private AccountService accountService;
 
+        @MockitoBean
+        private TransferService transferService;
+
         @ParameterizedTest
         @ValueSource(strings = {"/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/swagger-config",
                 "/swagger-ui.html", "/swagger-ui/index.html"})
@@ -100,7 +112,7 @@ class OpenApiDocumentationTest {
     @Configuration(proxyBeanMethods = false)
     @TestComponent
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
-    @Import({OpenApiConfiguration.class, AccountController.class, SecurityConfig.class,
+    @Import({OpenApiConfiguration.class, AccountController.class, TransferController.class, SecurityConfig.class,
             ApplicationConfiguration.class, ProblemDetailFactory.class, SecurityProblemHandler.class})
     static class TestApplication {
     }

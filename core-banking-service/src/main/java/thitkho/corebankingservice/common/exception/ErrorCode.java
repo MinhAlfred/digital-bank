@@ -22,6 +22,8 @@ public enum ErrorCode {
     INSUFFICIENT_FUNDS("IF01", HttpStatus.CONFLICT, "Insufficient funds"),
     LEDGER_BALANCE_OVERFLOW("LBO01", HttpStatus.CONFLICT, "Ledger balance is outside the supported range"),
     IDEMPOTENCY_CONFLICT("IC01", HttpStatus.CONFLICT, "Idempotency key was used for a different request"),
+    SAME_ACCOUNT_TRANSFER("SAT01", HttpStatus.BAD_REQUEST, "Source and destination accounts must be different"),
+    INVALID_TRANSFER_AMOUNT("ITA01", HttpStatus.BAD_REQUEST, "Invalid transfer amount"),
     INTERNAL_ERROR("IE01", HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
     private final String code;

@@ -52,12 +52,13 @@ public class LedgerRepository {
     public List<LedgerAccount> lockAccounts(List<UUID> accountIds) {
         // PostgreSQL UUID order matches canonical UUID text order used by LedgerPosting.
         return jdbcTemplate.query("""
-                select id, account_type, status, currency, accounting_class, balance, version
+                select id, customer_id, account_type, status, currency, accounting_class, balance, version
                 from accounts where id = any (?) order by id for update
                 """, (row, index) -> new LedgerAccount(row.getObject("id", UUID.class),
-                AccountType.valueOf(row.getString("account_type")), AccountStatus.valueOf(row.getString("status")),
-                row.getString("currency"), AccountingClass.valueOf(row.getString("accounting_class")),
-                row.getLong("balance"), row.getLong("version")), new SqlArrayValue("uuid", accountIds.toArray()));
+                row.getObject("customer_id", UUID.class), AccountType.valueOf(row.getString("account_type")),
+                AccountStatus.valueOf(row.getString("status")), row.getString("currency"),
+                AccountingClass.valueOf(row.getString("accounting_class")), row.getLong("balance"),
+                row.getLong("version")), new SqlArrayValue("uuid", accountIds.toArray()));
     }
 
     public Instant persistPosting(UUID journalId, LedgerPosting ledgerPosting, String actorId, String key,
@@ -86,9 +87,10 @@ public class LedgerRepository {
 
     public PostedJournal getJournal(UUID journalId) {
         return jdbcTemplate.query("""
-                select journal.id, journal.currency, journal.reason, journal.created_at,
+                select journal.id, journal.currency, currency.minor_unit, journal.reason, journal.created_at,
                        entry.account_id, entry.side, entry.amount
                 from transactions journal
+                join currencies currency on currency.code = journal.currency
                 join ledger_entries entry on entry.transaction_id = journal.id
                 where journal.id = ? order by entry.line_number
                 """, this::readJournal, journalId);
@@ -100,6 +102,7 @@ public class LedgerRepository {
         }
         UUID id = rows.getObject("id", UUID.class);
         String currency = rows.getString("currency");
+        int minorUnit = rows.getInt("minor_unit");
         String reason = rows.getString("reason");
         Instant createdAt = rows.getTimestamp("created_at").toInstant();
         List<LedgerLine> lines = new ArrayList<>();
@@ -107,6 +110,6 @@ public class LedgerRepository {
             lines.add(new LedgerLine(rows.getObject("account_id", UUID.class),
                     EntrySide.valueOf(rows.getString("side")), rows.getBigDecimal("amount")));
         } while (rows.next());
-        return new PostedJournal(id, currency, reason, createdAt, lines);
+        return new PostedJournal(id, currency, minorUnit, reason, createdAt, lines);
     }
 }

@@ -40,9 +40,13 @@ public class LedgerTestFixture {
     }
 
     public UUID customer(String currency) {
+        return customer(UUID.randomUUID(), currency);
+    }
+
+    public UUID customer(UUID customerId, String currency) {
         return jdbcTemplate.queryForObject("""
                 insert into accounts(account_number, customer_id, currency) values (?, ?, ?) returning id
-                """, UUID.class, accountNumber(), UUID.randomUUID(), currency);
+                """, UUID.class, accountNumber(), customerId, currency);
     }
 
     public UUID system(String currency, String accountingClass) {

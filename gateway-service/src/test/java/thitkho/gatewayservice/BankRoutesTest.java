@@ -26,7 +26,8 @@ import java.util.Date;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"public.endpoints[0]=/api/accounts", "public.endpoints[1]=/api/customers"})
+        properties = {"public.endpoints[0]=/api/accounts", "public.endpoints[1]=/api/customers",
+                "public.endpoints[2]=/api/transfers"})
 @ActiveProfiles("test")
 @Import(GatewayBackendTestConfiguration.class)
 class BankRoutesTest {
@@ -74,13 +75,15 @@ class BankRoutesTest {
     @ParameterizedTest
     @CsvSource({"POST,/api/customers,customer", "GET,/api/customers/me,customer", "POST,/api/accounts,core",
             "GET,/api/accounts/20000000-0000-0000-0000-000000000001,core",
-            "GET,/api/accounts/20000000-0000-0000-0000-000000000001/balance,core"})
+            "GET,/api/accounts/20000000-0000-0000-0000-000000000001/balance,core",
+            "POST,/api/transfers,core"})
     void bankRoute_validToken_forwardsToCorrectServiceWithoutTrustingClientHeaders(String method, String path, String backend) {
         String token = TestTokens.token();
         boolean customerRoute = "customer".equals(backend);
 
         webTestClient.method(HttpMethod.valueOf(method)).uri(path)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header("Idempotency-Key", "idem-123")
                 .header("X-User-Id", "forged-owner").header("X-User-Role", "forged-role")
                 .header("X-Internal-Secret", "forged-secret")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("POST".equals(method) ? "{}" : "")
@@ -91,6 +94,7 @@ class BankRoutesTest {
         assertThat(forwarded.method()).isEqualTo(method);
         assertThat(forwarded.uri()).isEqualTo(path);
         assertThat(forwarded.headers().get("authorization")).containsExactly("Bearer " + token);
+        assertThat(forwarded.headers().get("idempotency-key")).containsExactly("idem-123");
         assertThat(forwarded.headers().get("x-user-id")).containsExactly("provider|Subject-A");
         assertThat(forwarded.headers()).doesNotContainKey("x-user-role");
         assertThat(forwarded.headers().get("x-internal-secret")).containsExactly("test-only-internal-secret");
@@ -99,7 +103,8 @@ class BankRoutesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/accounts", "/api/accounts/id/balance", "/api/customers", "/api/customers/me"})
+    @ValueSource(strings = {"/api/accounts", "/api/accounts/id/balance", "/api/transfers",
+            "/api/customers", "/api/customers/me"})
     void bankRoute_missingToken_rejectsEvenWhenConfiguredAsPublic(String path) {
         webTestClient.get().uri(path).header("X-User-Id", "forged-owner").header("X-Internal-Secret", "forged-secret")
                 .exchange().expectStatus().isUnauthorized()

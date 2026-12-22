@@ -21,7 +21,7 @@ spring:
               order: -100
               uri: lb://core-banking-service
               predicates:
-                - Path=/api/accounts,/api/accounts/**,/api/core/**
+                - Path=/api/accounts,/api/accounts/**,/api/transfers,/api/transfers/**,/api/core/**
               filters:
                 - name: AuthFilter
                   args:
