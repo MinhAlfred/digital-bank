@@ -33,12 +33,14 @@ public class TransferServiceImpl implements TransferService {
     private final CustomerGateway customerGateway;
     private final LedgerPostingEngine ledgerPostingEngine;
     private final TransferMapper transferMapper;
+    private final OutboxEventFactory outboxEventFactory;
 
     public TransferServiceImpl(CustomerGateway customerGateway, LedgerPostingEngine ledgerPostingEngine,
-                               TransferMapper transferMapper) {
+                               TransferMapper transferMapper, OutboxEventFactory outboxEventFactory) {
         this.customerGateway = customerGateway;
         this.ledgerPostingEngine = ledgerPostingEngine;
         this.transferMapper = transferMapper;
+        this.outboxEventFactory = outboxEventFactory;
     }
 
     @Override
@@ -62,7 +64,9 @@ public class TransferServiceImpl implements TransferService {
 
         PostedJournal postedJournal = ledgerPostingEngine.post(actorId, idempotencyKey, ledgerPosting,
                 ErrorCode.INVALID_TRANSFER_AMOUNT,
-                accounts -> validateAccounts(accounts, request.fromAccountId(), request.toAccountId(), customer.id()));
+                accounts -> validateAccounts(accounts, request.fromAccountId(), request.toAccountId(), customer.id()),
+                (journal, accounts) -> List.of(outboxEventFactory.moneyTransferred(journal,
+                        accounts.get(request.fromAccountId()), accounts.get(request.toAccountId()))));
 
         TransferResult transferResult = toTransferResult(postedJournal);
         log.info("Transfer completed transferId={} currency={} customerId={}",

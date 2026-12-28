@@ -6,10 +6,12 @@ import org.springframework.context.annotation.Import;
 import thitkho.corebankingservice.config.LedgerConfiguration;
 import thitkho.corebankingservice.mapper.LedgerMapperImpl;
 import thitkho.corebankingservice.repository.LedgerRepository;
+import thitkho.corebankingservice.repository.OutboxRepository;
 import thitkho.corebankingservice.security.LedgerPostingAuthorization;
 import thitkho.corebankingservice.service.LedgerService;
 import thitkho.corebankingservice.service.impl.LedgerPostingEngine;
 import thitkho.corebankingservice.service.impl.LedgerServiceImpl;
+import thitkho.corebankingservice.service.impl.OutboxEventFactory;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -18,7 +20,7 @@ import java.time.ZoneOffset;
 
 @TestConfiguration(proxyBeanMethods = false)
 @Import({LedgerConfiguration.class, LedgerMapperImpl.class, LedgerRepository.class,
-        LedgerPostingAuthorization.class, LedgerPostingEngine.class, LedgerServiceImpl.class})
+        OutboxRepository.class, LedgerPostingAuthorization.class, LedgerPostingEngine.class, LedgerServiceImpl.class, OutboxEventFactory.class})
 public class LedgerPostingTestConfiguration {
     @Bean
     Clock clock() {

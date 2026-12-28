@@ -20,6 +20,11 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
     consumer:
       group-id: core-banking-group
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
 
 server:
   port: 4000
@@ -30,6 +35,9 @@ app:
       secret: ${APP_SECURITY_JWT_SECRET}
       issuer: ${APP_SECURITY_JWT_ISSUER}
       audience: ${APP_SECURITY_JWT_AUDIENCE}
+  outbox:
+    relay-enabled: ${APP_OUTBOX_RELAY_ENABLED:true}
+    poll-interval: PT1S
   customer-service:
     base-url: ${APP_CUSTOMER_SERVICE_BASE_URL}
     connect-timeout: ${APP_CUSTOMER_SERVICE_CONNECT_TIMEOUT:2s}

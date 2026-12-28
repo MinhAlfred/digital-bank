@@ -1,0 +1,10 @@
+package thitkho.notificationservice.common.constant;
+
+public final class CoreBankingEventConstants {
+    public static final String MONEY_TRANSFERRED_TOPIC = "core-banking.money-transferred.v1";
+    public static final String MONEY_TRANSFERRED_EVENT = "MoneyTransferred";
+    public static final int SUPPORTED_SCHEMA_VERSION = 1;
+
+    private CoreBankingEventConstants() {
+    }
+}

@@ -17,6 +17,8 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
     consumer:
       group-id: notification-service-group
+      # A brand-new group must not skip events published before its first start.
+      auto-offset-reset: earliest
 
 server:
   port: 4002

@@ -13,8 +13,11 @@ import thitkho.corebankingservice.domain.ledger.LedgerLine;
 import thitkho.corebankingservice.domain.ledger.LedgerPosting;
 import thitkho.corebankingservice.domain.ledger.PostedJournal;
 import thitkho.corebankingservice.domain.ledger.PostingReceipt;
+import thitkho.corebankingservice.domain.outbox.OutboxEventDraft;
+import thitkho.corebankingservice.domain.outbox.PostingEventFactory;
 import thitkho.corebankingservice.model.enums.AccountStatus;
 import thitkho.corebankingservice.repository.LedgerRepository;
+import thitkho.corebankingservice.repository.OutboxRepository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -31,15 +34,17 @@ import java.util.function.Consumer;
 @Component
 public class LedgerPostingEngine {
     private final LedgerRepository ledgerRepository;
+    private final OutboxRepository outboxRepository;
     private final LedgerProperties ledgerProperties;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
-    public LedgerPostingEngine(LedgerRepository ledgerRepository,
+    public LedgerPostingEngine(LedgerRepository ledgerRepository, OutboxRepository outboxRepository,
                                PlatformTransactionManager platformTransactionManager,
                                LedgerProperties ledgerProperties,
                                Clock clock) {
         this.ledgerRepository = ledgerRepository;
+        this.outboxRepository = outboxRepository;
         this.ledgerProperties = ledgerProperties;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(platformTransactionManager);
@@ -50,12 +55,25 @@ public class LedgerPostingEngine {
     public PostedJournal post(String actorId, String idempotencyKey, LedgerPosting ledgerPosting,
                               ErrorCode invalidAmountErrorCode,
                               Consumer<Map<UUID, LedgerAccount>> lockedAccountsValidator) {
+        return post(actorId, idempotencyKey, ledgerPosting, invalidAmountErrorCode, lockedAccountsValidator,
+                PostingEventFactory.NONE);
+    }
+
+    /**
+     * Events are appended to the outbox in the posting transaction, so they commit or roll back with the journal.
+     * An idempotent replay returns the stored journal and emits nothing.
+     */
+    public PostedJournal post(String actorId, String idempotencyKey, LedgerPosting ledgerPosting,
+                              ErrorCode invalidAmountErrorCode,
+                              Consumer<Map<UUID, LedgerAccount>> lockedAccountsValidator,
+                              PostingEventFactory postingEventFactory) {
         // Avoid returning an uncommitted result or mixing JDBC balance writes with an outer JPA context.
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Ledger posting must start outside an existing transaction");
         }
         String fingerprint = LedgerFingerprint.of(ledgerPosting);
         return Objects.requireNonNull(transactionTemplate.execute(status -> {
+            // Get the lock with idempotency key
             Optional<PostingReceipt> receipt = ledgerRepository.lockPostingKeyAndFindReceipt(actorId,
                     idempotencyKey, LedgerFingerprint.lockKey(actorId, idempotencyKey),
                     ledgerProperties.lockTimeout());
@@ -63,16 +81,18 @@ public class LedgerPostingEngine {
                 if (!receipt.orElseThrow().fingerprint().equals(fingerprint)) {
                     throw new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT);
                 }
+                // return the transfer before
                 return ledgerRepository.getJournal(receipt.orElseThrow().transactionId());
             }
             return postNew(ledgerPosting, actorId, idempotencyKey, fingerprint,
-                    invalidAmountErrorCode, lockedAccountsValidator);
+                    invalidAmountErrorCode, lockedAccountsValidator, postingEventFactory);
         }));
     }
 
     private PostedJournal postNew(LedgerPosting ledgerPosting, String actorId, String key, String fingerprint,
                                   ErrorCode invalidAmountErrorCode,
-                                  Consumer<Map<UUID, LedgerAccount>> lockedAccountsValidator) {
+                                  Consumer<Map<UUID, LedgerAccount>> lockedAccountsValidator,
+                                  PostingEventFactory postingEventFactory) {
         int minorUnit = ledgerRepository.findCurrencyScale(ledgerPosting.currency())
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_CURRENCY));
         validatePrecision(ledgerPosting, minorUnit, invalidAmountErrorCode);
@@ -110,8 +130,11 @@ public class LedgerPostingEngine {
         Instant createdAt = clock.instant();
         Instant persistedCreatedAt = ledgerRepository.persistPosting(journalId, ledgerPosting, actorId, key,
                 fingerprint, createdAt, balances);
-        return new PostedJournal(journalId, ledgerPosting.currency(), minorUnit, ledgerPosting.reason(),
-                persistedCreatedAt, ledgerPosting.lines());
+        PostedJournal postedJournal = new PostedJournal(journalId, ledgerPosting.currency(), minorUnit,
+                ledgerPosting.reason(), persistedCreatedAt, ledgerPosting.lines());
+        List<OutboxEventDraft> events = postingEventFactory.create(postedJournal, accounts);
+        outboxRepository.append(events, persistedCreatedAt);
+        return postedJournal;
     }
 
     private void validatePrecision(LedgerPosting ledgerPosting, int minorUnit, ErrorCode invalidAmountErrorCode) {
