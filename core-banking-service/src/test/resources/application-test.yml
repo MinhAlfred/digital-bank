@@ -13,6 +13,9 @@ spring:
 app:
   outbox:
     relay-enabled: false
+  kafka:
+    topics:
+      declare: false
   customer-service:
     base-url: http://localhost:4001
   security:

@@ -12,6 +12,7 @@ import thitkho.corebankingservice.service.LedgerService;
 import thitkho.corebankingservice.service.impl.LedgerPostingEngine;
 import thitkho.corebankingservice.service.impl.LedgerServiceImpl;
 import thitkho.corebankingservice.service.impl.OutboxEventFactory;
+import thitkho.corebankingservice.service.impl.TransferFailurePublisher;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -20,7 +21,8 @@ import java.time.ZoneOffset;
 
 @TestConfiguration(proxyBeanMethods = false)
 @Import({LedgerConfiguration.class, LedgerMapperImpl.class, LedgerRepository.class,
-        OutboxRepository.class, LedgerPostingAuthorization.class, LedgerPostingEngine.class, LedgerServiceImpl.class, OutboxEventFactory.class})
+        OutboxRepository.class, LedgerPostingAuthorization.class, LedgerPostingEngine.class, LedgerServiceImpl.class, OutboxEventFactory.class,
+        TransferFailurePublisher.class})
 public class LedgerPostingTestConfiguration {
     @Bean
     Clock clock() {

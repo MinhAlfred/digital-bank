@@ -34,13 +34,16 @@ public class TransferServiceImpl implements TransferService {
     private final LedgerPostingEngine ledgerPostingEngine;
     private final TransferMapper transferMapper;
     private final OutboxEventFactory outboxEventFactory;
+    private final TransferFailurePublisher transferFailurePublisher;
 
     public TransferServiceImpl(CustomerGateway customerGateway, LedgerPostingEngine ledgerPostingEngine,
-                               TransferMapper transferMapper, OutboxEventFactory outboxEventFactory) {
+                               TransferMapper transferMapper, OutboxEventFactory outboxEventFactory,
+                               TransferFailurePublisher transferFailurePublisher) {
         this.customerGateway = customerGateway;
         this.ledgerPostingEngine = ledgerPostingEngine;
         this.transferMapper = transferMapper;
         this.outboxEventFactory = outboxEventFactory;
+        this.transferFailurePublisher = transferFailurePublisher;
     }
 
     @Override
@@ -62,11 +65,18 @@ public class TransferServiceImpl implements TransferService {
                 new LedgerLine(request.toAccountId(), EntrySide.CREDIT, request.amount())));
         String actorId = TransferApiConstants.CUSTOMER_ACTOR_PREFIX + customer.id();
 
-        PostedJournal postedJournal = ledgerPostingEngine.post(actorId, idempotencyKey, ledgerPosting,
-                ErrorCode.INVALID_TRANSFER_AMOUNT,
-                accounts -> validateAccounts(accounts, request.fromAccountId(), request.toAccountId(), customer.id()),
-                (journal, accounts) -> List.of(outboxEventFactory.moneyTransferred(journal,
-                        accounts.get(request.fromAccountId()), accounts.get(request.toAccountId()))));
+        PostedJournal postedJournal;
+        try {
+            postedJournal = ledgerPostingEngine.post(actorId, idempotencyKey, ledgerPosting,
+                    ErrorCode.INVALID_TRANSFER_AMOUNT,
+                    accounts -> validateAccounts(accounts, request.fromAccountId(), request.toAccountId(), customer.id()),
+                    (journal, accounts) -> List.of(outboxEventFactory.moneyTransferred(journal,
+                            accounts.get(request.fromAccountId()), accounts.get(request.toAccountId()))));
+        } catch (BusinessException failure) {
+            // The posting transaction has rolled back; record the rejected attempt outside it, then rethrow.
+            transferFailurePublisher.publish(customer.id(), request, failure);
+            throw failure;
+        }
 
         TransferResult transferResult = toTransferResult(postedJournal);
         log.info("Transfer completed transferId={} currency={} customerId={}",

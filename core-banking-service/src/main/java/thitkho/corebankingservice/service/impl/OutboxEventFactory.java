@@ -8,6 +8,7 @@ import thitkho.corebankingservice.common.dto.event.EventEnvelope;
 import thitkho.corebankingservice.common.dto.event.MoneyDepositedData;
 import thitkho.corebankingservice.common.dto.event.MoneyTransferredData;
 import thitkho.corebankingservice.common.dto.event.TransactionReversedData;
+import thitkho.corebankingservice.common.dto.event.TransferFailedData;
 import thitkho.corebankingservice.domain.ledger.EntrySide;
 import thitkho.corebankingservice.domain.ledger.LedgerAccount;
 import thitkho.corebankingservice.domain.ledger.LedgerLine;
@@ -33,6 +34,19 @@ public class OutboxEventFactory {
         return draft(OutboxEventType.MONEY_TRANSFERRED, journal.id(), journal.id().toString(), journal.createdAt(),
                 new MoneyTransferredData(journal.id(), source.id(), destination.id(), source.customerId(),
                         destination.customerId(), format(amount, journal.minorUnit()), journal.currency()));
+    }
+
+    /** One event per rejected attempt; the key is the source account so its attempts stay ordered on a partition. */
+    public OutboxEventDraft transferFailed(UUID customerId, UUID fromAccountId, UUID toAccountId, BigDecimal amount,
+                                           String currency, String errorCode, Instant occurredAt) {
+        UUID attemptId = UUID.randomUUID();
+        BigDecimal plainAmount = amount.stripTrailingZeros();
+        if (plainAmount.scale() < 0) {
+            plainAmount = plainAmount.setScale(0);
+        }
+        return draft(OutboxEventType.TRANSFER_FAILED, attemptId, fromAccountId.toString(), occurredAt,
+                new TransferFailedData(attemptId, customerId, fromAccountId, toAccountId,
+                        plainAmount.toPlainString(), currency, errorCode));
     }
 
     public OutboxEventDraft moneyDeposited(PostedJournal journal, LedgerAccount account, BigDecimal amount) {

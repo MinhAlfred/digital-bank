@@ -111,6 +111,41 @@ class OutboxEventFactoryTest {
         assertThat(data.get("originalTransactionId").asString()).isEqualTo(originalId.toString());
     }
 
+    @Test
+    void transferFailed_carriesAttemptContextAndKeysBySourceAccount() {
+        UUID customerId = source.customerId();
+
+        OutboxEventDraft draft = outboxEventFactory.transferFailed(customerId, source.id(), destination.id(),
+                new BigDecimal("900000.00"), "VND", "INSUFFICIENT_FUNDS", occurredAt);
+
+        assertThat(draft.eventType()).isEqualTo("TransferFailed");
+        assertThat(draft.topic()).isEqualTo("core-banking.transfer-failed.v1");
+        assertThat(draft.aggregateType()).isEqualTo("TRANSFER_ATTEMPT");
+        assertThat(draft.eventKey()).isEqualTo(source.id().toString());
+        JsonNode event = jsonMapper.readTree(draft.payload());
+        assertThat(event.get("eventId").asString()).isEqualTo(draft.id().toString());
+        assertThat(event.get("aggregateId").asString()).isEqualTo(draft.aggregateId().toString());
+        JsonNode data = event.get("data");
+        assertThat(data.get("attemptId").asString()).isEqualTo(draft.aggregateId().toString());
+        assertThat(data.get("customerId").asString()).isEqualTo(customerId.toString());
+        assertThat(data.get("fromAccountId").asString()).isEqualTo(source.id().toString());
+        assertThat(data.get("toAccountId").asString()).isEqualTo(destination.id().toString());
+        assertThat(data.get("amount").asString()).isEqualTo("900000");
+        assertThat(data.get("currency").asString()).isEqualTo("VND");
+        assertThat(data.get("errorCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
+    }
+
+    @Test
+    void transferFailed_everyAttemptIsADistinctEvent() {
+        OutboxEventDraft first = outboxEventFactory.transferFailed(source.customerId(), source.id(), destination.id(),
+                BigDecimal.TEN, "VND", "INSUFFICIENT_FUNDS", occurredAt);
+        OutboxEventDraft second = outboxEventFactory.transferFailed(source.customerId(), source.id(), destination.id(),
+                BigDecimal.TEN, "VND", "INSUFFICIENT_FUNDS", occurredAt);
+
+        assertThat(first.id()).isNotEqualTo(second.id());
+        assertThat(first.aggregateId()).isNotEqualTo(second.aggregateId());
+    }
+
     private LedgerAccount account(String id, String customerId) {
         return new LedgerAccount(UUID.fromString(id), UUID.fromString(customerId), AccountType.CUSTOMER,
                 AccountStatus.ACTIVE, "USD", AccountingClass.LIABILITY, 0L, 0L);

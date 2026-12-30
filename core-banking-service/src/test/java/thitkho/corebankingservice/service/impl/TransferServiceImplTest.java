@@ -56,6 +56,7 @@ class TransferServiceImplTest {
     @Mock private LedgerPostingEngine ledgerPostingEngine;
     @Spy private TransferMapper transferMapper = new TransferMapperImpl();
     @Spy private OutboxEventFactory outboxEventFactory = new OutboxEventFactory();
+    @Mock private TransferFailurePublisher transferFailurePublisher;
     @InjectMocks private TransferServiceImpl transferService;
 
     @Test
@@ -151,6 +152,31 @@ class TransferServiceImplTest {
         assertBusinessError(() -> transferService.transfer("key-missing", request, bearerToken),
                 ErrorCode.CUSTOMER_NOT_ELIGIBLE);
         verifyNoInteractions(ledgerPostingEngine);
+    }
+
+    @Test
+    void transfer_postingRejected_recordsTheFailedAttemptAndRethrowsTheSameError() {
+        CreateTransferRequest request = new CreateTransferRequest(fromAccountId, toAccountId,
+                new BigDecimal("900000"), "VND", "Too much");
+        given(customerGateway.findCurrentCustomer(bearerToken))
+                .willReturn(Optional.of(new CustomerInfo(customerId, "ACTIVE")));
+        BusinessException rejection = new BusinessException(ErrorCode.INSUFFICIENT_FUNDS);
+        given(ledgerPostingEngine.post(any(), any(), any(), any(), any(), any())).willThrow(rejection);
+
+        assertThatThrownBy(() -> transferService.transfer("key-failed", request, bearerToken)).isSameAs(rejection);
+
+        then(transferFailurePublisher).should().publish(customerId, request, rejection);
+    }
+
+    @Test
+    void transfer_requestRejectedBeforePosting_recordsNoFailedAttempt() {
+        CreateTransferRequest request = new CreateTransferRequest(fromAccountId, fromAccountId,
+                new BigDecimal("100"), "VND", "Self");
+
+        assertBusinessError(() -> transferService.transfer("key-same", request, bearerToken),
+                ErrorCode.SAME_ACCOUNT_TRANSFER);
+
+        verifyNoInteractions(transferFailurePublisher);
     }
 
     private void assertBusinessError(Runnable action, ErrorCode expected) {

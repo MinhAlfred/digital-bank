@@ -19,6 +19,9 @@ spring:
       group-id: notification-service-group
       # A brand-new group must not skip events published before its first start.
       auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
 
 server:
   port: 4002

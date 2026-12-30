@@ -134,10 +134,47 @@ class OutboxPersistenceTest {
     }
 
     @Test
-    void rejectedTransfer_publishesNothing() {
+    void rejectedTransfer_publishesOnlyATransferFailedEventAndNoMoneyTransferred() {
         assertThatThrownBy(() -> transfer("too-much-" + UUID.randomUUID(), "900000"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getErrorCode()).isEqualTo("INSUFFICIENT_FUNDS"));
+
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "select event_type, topic, event_key, payload::text as payload from outbox_events");
+        assertThat(row.get("event_type")).isEqualTo("TransferFailed");
+        assertThat(row.get("topic")).isEqualTo("core-banking.transfer-failed.v1");
+        assertThat(row.get("event_key")).isEqualTo(source.toString());
+        var data = jsonMapper.readTree((String) row.get("payload")).get("data");
+        assertThat(data.get("errorCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
+        assertThat(data.get("customerId").asString()).isEqualTo(senderCustomerId.toString());
+        assertThat(data.get("amount").asString()).isEqualTo("900000");
+        assertThat(outboxCount()).isEqualTo(1L);
+    }
+
+    @Test
+    void idempotencyKeyReusedWithDifferentPayload_isNotCountedAsAFailedTransfer() {
+        String key = "conflict-" + UUID.randomUUID();
+        transfer(key, "100000");
+
+        assertThatThrownBy(() -> transfer(key, "200000")).isInstanceOfSatisfying(BusinessException.class,
+                exception -> assertThat(exception.getErrorCode()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from outbox_events where event_type = 'TransferFailed'", Long.class)).isZero();
+    }
+
+    @Test
+    void failedAttemptCannotBeRecorded_clientStillGetsTheBusinessError() {
+        jdbcTemplate.execute("""
+                alter table outbox_events add constraint reject_test_failed check (event_type <> 'TransferFailed') not valid
+                """);
+        try {
+            assertThatThrownBy(() -> transfer("too-much-" + UUID.randomUUID(), "900000"))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            exception -> assertThat(exception.getErrorCode()).isEqualTo("INSUFFICIENT_FUNDS"));
+        } finally {
+            jdbcTemplate.execute("alter table outbox_events drop constraint reject_test_failed");
+        }
 
         assertThat(outboxCount()).isZero();
     }

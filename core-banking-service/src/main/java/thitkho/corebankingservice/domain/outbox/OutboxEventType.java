@@ -4,6 +4,7 @@ package thitkho.corebankingservice.domain.outbox;
 public enum OutboxEventType {
     MONEY_DEPOSITED("MoneyDeposited", "core-banking.money-deposited.v1", "TRANSACTION"),
     MONEY_TRANSFERRED("MoneyTransferred", "core-banking.money-transferred.v1", "TRANSACTION"),
+    TRANSFER_FAILED("TransferFailed", "core-banking.transfer-failed.v1", "TRANSFER_ATTEMPT"),
     ACCOUNT_FROZEN("AccountFrozen", "core-banking.account-frozen.v1", "ACCOUNT"),
     TRANSACTION_REVERSED("TransactionReversed", "core-banking.transaction-reversed.v1", "TRANSACTION");
 
